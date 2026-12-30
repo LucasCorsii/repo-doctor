@@ -390,6 +390,41 @@ func TestCollectRepoWithoutDefaultBranchSkipsTree(t *testing.T) {
 	}
 }
 
+func TestCollectRejectsRepoWithoutFullName(t *testing.T) {
+	// 200 com null/{} decodifica em Repo zero sem erro: isso é "não li o repositório", não um repo vazio.
+	for name, body := range map[string]string{"null": "null", "objeto vazio": `{}`} {
+		c, f := newFake(t, "")
+		f.bodies["/repos/o/r"] = body
+		_, err := c.Collect(context.Background(), "o", "r")
+		if err == nil || !strings.Contains(err.Error(), "fora do esperado") {
+			t.Errorf("%s: esperava erro fatal por resposta sem full_name, veio %v", name, err)
+		}
+		if len(f.hits) != 1 {
+			t.Errorf("%s: não deveria pedir mais nada depois de um repo ilegível, fez %q", name, f.hits)
+		}
+	}
+}
+
+func TestCollectWorkflowErrorsAccumulate(t *testing.T) {
+	// Teto atingido e um workflow em 500: os dois fatos precisam aparecer no aviso.
+	c, f := newFake(t, "")
+	f.bodies["/repos/o/r/git/trees/main"] = workflowTree(7)
+	for i := 1; i <= 5; i++ {
+		path := fmt.Sprintf("/repos/o/r/contents/.github/workflows/wf-%d.yml", i)
+		f.bodies[path] = fileContent{Encoding: "base64", Content: b64(exampleWorkflow)}
+	}
+	f.replies["/repos/o/r/contents/.github/workflows/wf-2.yml"] = reply{status: http.StatusInternalServerError}
+
+	ev, err := c.Collect(context.Background(), "o", "r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg := ev.WorkflowErr.Error()
+	if !strings.Contains(msg, "teto") || !strings.Contains(msg, "wf-2.yml") || !strings.Contains(msg, "500") {
+		t.Errorf("WorkflowErr deveria acumular teto e falha do wf-2, veio %q", msg)
+	}
+}
+
 func TestDecodeContent(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -402,6 +437,7 @@ func TestDecodeContent(t *testing.T) {
 		{"utf-8 passa direto", "utf-8", "texto", "texto", false},
 		{"sem encoding passa direto", "", "texto", "texto", false},
 		{"base64 inválido", "base64", "!!!", "", true},
+		{"none é arquivo acima de 1 MB: não lido, não vazio", "none", "", "", true},
 		{"encoding desconhecida", "hex", "abc", "", true},
 	}
 	for _, tt := range tests {

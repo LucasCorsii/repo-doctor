@@ -46,10 +46,12 @@ const (
 )
 
 var (
-	// Linhas que abrem uma seção de nível 2 (exige espaço depois do ##, como no CommonMark).
-	h2Re = regexp.MustCompile(`(?m)^##[ \t]+\S`)
-	// Imagens markdown e <img>: são badges/screenshots, não links de demo.
-	imageRe = regexp.MustCompile(`!\[[^\]]*\]\([^)]*\)|<img\b[^>]*>`)
+	// Linhas que abrem uma seção de nível 2: até 3 espaços de indentação (CommonMark), espaço
+	// depois do ## e texto — 4 espaços ou mais é bloco de código, não título.
+	h2Re = regexp.MustCompile(`(?m)^ {0,3}##[ \t]+\S`)
+	// Imagens markdown e <img>: são badges/screenshots, não links de demo. O alt aceita um
+	// nível de colchetes (CommonMark permite aninhar); a tag HTML não diferencia maiúsculas.
+	imageRe = regexp.MustCompile(`!\[(?:[^\][]|\[[^\][]*\])*\]\([^)]*\)|(?i:<img\b[^>]*>)`)
 	// Links http(s) em qualquer posição (markdown, HTML ou texto puro).
 	linkRe = regexp.MustCompile("https?://[^\\s<>\"'`]+")
 	// "test"/"tests" como palavra (senão "latest" contaria) ou um runner conhecido.
@@ -85,7 +87,7 @@ func Run(ev Evidence) Result {
 		Color:     Color(score),
 		Checks:    checks,
 		Gains:     Gains(checks),
-		Warnings:  warnings(ev),
+		Warnings:  warnings(ev, checks),
 		CheckedAt: ev.Now.Truncate(time.Second), // sem nanossegundos: checked_at fica legível e estável no JSON
 	}
 }
@@ -505,7 +507,10 @@ func deployChecks(ev Evidence) []Check {
 // warnings descreve o que não pôde ser auditado — o relatório nunca inventa nota.
 // Um mesmo erro derruba vários recursos de uma vez (um rate limit, por exemplo),
 // então cada mensagem de erro distinta vira uma única linha, nomeando os recursos.
-func warnings(ev Evidence) []string {
+// A frase sobre critérios não auditados só entra quando algum de fato ficou assim:
+// ler 5 workflows e todos rodarem teste não deixa nada de fora, e o aviso do teto
+// não pode afirmar o contrário.
+func warnings(ev Evidence, checks []Check) []string {
 	all := []struct {
 		what string
 		err  error
@@ -525,7 +530,8 @@ func warnings(ev Evidence) []string {
 		if it.err == nil {
 			continue
 		}
-		msg := it.err.Error()
+		// errors.Join separa erros com \n; num aviso de uma linha, vira "; ".
+		msg := strings.ReplaceAll(it.err.Error(), "\n", "; ")
 		g, ok := byMsg[msg]
 		if !ok {
 			g = &group{msg: msg}
@@ -535,10 +541,16 @@ func warnings(ev Evidence) []string {
 		g.what = append(g.what, it.what)
 	}
 
+	suffix := ""
+	for _, c := range checks {
+		if !c.Audited {
+			suffix = " — os critérios dependentes não foram auditados e pontuam 0"
+			break
+		}
+	}
 	w := []string{}
 	for _, g := range groups {
-		w = append(w, fmt.Sprintf("não foi possível obter %s (%s) — os critérios dependentes não foram auditados e pontuam 0",
-			strings.Join(g.what, ", "), g.msg))
+		w = append(w, "não foi possível obter "+strings.Join(g.what, ", ")+" ("+g.msg+")"+suffix)
 	}
 	if ev.Tree != nil && ev.Tree.Truncated {
 		w = append(w, "árvore de arquivos truncada (repositório muito grande): a busca por arquivos pode estar incompleta")

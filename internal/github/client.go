@@ -85,6 +85,11 @@ func (c *Client) Collect(ctx context.Context, owner, repo string) (audit.Evidenc
 	if err := c.get(ctx, &ev.Repo, nil, "repos", owner, repo); err != nil {
 		return audit.Evidence{}, err
 	}
+	// 200 com corpo null/{} decodifica sem erro em um Repo zero — isso é "não li o repositório",
+	// não um repositório vazio: sem nome não há auditoria honesta possível.
+	if ev.Repo.FullName == "" {
+		return audit.Evidence{}, fmt.Errorf("resposta da API fora do esperado: /repos/%s/%s sem full_name", owner, repo)
+	}
 
 	giveUp := func(err error) {
 		if ev.Readme == nil && ev.ReadmeErr == nil {
@@ -157,14 +162,16 @@ func (c *Client) Collect(ctx context.Context, owner, repo string) (audit.Evidenc
 		err := c.get(ctx, &wf, nil, append([]string{"repos", owner, repo, "contents"}, strings.Split(p, "/")...)...)
 		switch {
 		case err != nil:
-			ev.WorkflowErr = fmt.Errorf("%s: %w", p, err)
+			// Acumula: o aviso do teto (WorkflowErr já preenchido) não pode ser sobrescrito
+			// por uma falha pontual, e duas falhas não podem se sobrescrever.
+			ev.WorkflowErr = errors.Join(ev.WorkflowErr, fmt.Errorf("%s: %w", p, err))
 			if hopeless(err) {
 				return ev, nil
 			}
 		default:
 			content, derr := decodeContent(wf.Encoding, wf.Content)
 			if derr != nil {
-				ev.WorkflowErr = fmt.Errorf("%s: %w", p, derr)
+				ev.WorkflowErr = errors.Join(ev.WorkflowErr, fmt.Errorf("%s: %w", p, derr))
 				continue
 			}
 			ev.Workflows = append(ev.Workflows, audit.Workflow{Path: p, Content: content})
@@ -254,7 +261,7 @@ func isRateLimited(resp *http.Response) bool {
 // com quebras de linha a cada 60 caracteres, que o decoder padrão rejeita.
 func decodeContent(encoding, content string) (string, error) {
 	switch encoding {
-	case "", "utf-8", "none":
+	case "", "utf-8":
 		return content, nil
 	case "base64":
 		b, err := base64.StdEncoding.DecodeString(strings.NewReplacer("\n", "", "\r", "").Replace(content))
@@ -262,6 +269,10 @@ func decodeContent(encoding, content string) (string, error) {
 			return "", fmt.Errorf("conteúdo base64 inválido: %w", err)
 		}
 		return string(b), nil
+	case "none":
+		// Documentado pela REST para arquivos acima de 1 MB: o conteúdo não vem. Isso é
+		// "não lido" (critério não auditado), nunca "arquivo vazio".
+		return "", errors.New("arquivo acima do limite de 1 MB da API de contents — conteúdo não lido")
 	}
 	return "", fmt.Errorf("codificação de conteúdo desconhecida: %q", encoding)
 }

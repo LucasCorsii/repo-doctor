@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/LucasCorsii/repo-doctor/internal/audit"
@@ -51,7 +52,8 @@ func (t *Terminal) Report(res audit.Result) error {
 	ew := &errWriter{w: t.w}
 	p := t.paint
 
-	ew.printf("%s\n\n", p(bold, "repo-doctor · "+res.Repo))
+	// Tudo que vem do repositório passa por clean(); os códigos ANSI são só os nossos.
+	ew.printf("%s\n\n", p(bold, "repo-doctor · "+clean(res.Repo)))
 	ew.printf("Score %s  %s\n\n",
 		p(bold+scoreANSI[res.Color], fmt.Sprintf("%d/100", res.Score)), bar(res.Score, 20))
 
@@ -64,20 +66,20 @@ func (t *Terminal) Report(res audit.Result) error {
 			sym, col = "✗", yellow
 		}
 		ew.printf("  %s %s %s  %s\n",
-			p(col, sym), pad(c.Label, 24), fmt.Sprintf("%2d/%-2d", c.Points, c.Max), c.Detail)
+			p(col, sym), pad(clean(c.Label), 24), fmt.Sprintf("%2d/%-2d", c.Points, c.Max), clean(c.Detail))
 	}
 
 	if len(res.Gains) > 0 {
 		ew.printf("\n%s\n", p(bold, "Maiores ganhos (por impacto)"))
 		for _, g := range res.Gains {
-			ew.printf("  +%d  %s — %s\n", g.Points, g.Label, g.Hint)
+			ew.printf("  +%d  %s — %s\n", g.Points, clean(g.Label), clean(g.Hint))
 		}
 	}
 
 	if len(res.Warnings) > 0 {
 		ew.printf("\n%s\n", p(yellow, "Avisos"))
 		for _, w := range res.Warnings {
-			ew.printf("  ! %s\n", w)
+			ew.printf("  ! %s\n", clean(w))
 		}
 	}
 	return ew.err
@@ -111,8 +113,24 @@ func pad(s string, width int) string {
 	return s + strings.Repeat(" ", width-n)
 }
 
-// bar é a barra do score: `filled` células cheias em `width`.
+// bar é a barra do score: `filled` células cheias em `width`. Score fora de [0, 100] é
+// limitado — Report aceita qualquer Result e não pode entrar em pânico por isso.
 func bar(score, width int) string {
-	filled := score * width / 100
+	filled := min(max(score, 0), 100) * width / 100
 	return "[" + strings.Repeat("█", filled) + strings.Repeat("░", width-filled) + "]"
+}
+
+// clean neutraliza o que vem do repositório auditado antes de ir ao terminal: runa de controle
+// (ESC, CR, LF, BEL…) vira espaço e caractere de formato (bidi, largura zero) some. Um repo
+// malicioso não pode desenhar no terminal de quem audita nem forjar uma linha do relatório.
+func clean(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case unicode.IsControl(r):
+			return ' '
+		case unicode.Is(unicode.Cf, r):
+			return -1
+		}
+		return r
+	}, s)
 }

@@ -130,3 +130,53 @@ func TestReportSurfacesWriteErrors(t *testing.T) {
 type failWriter struct{}
 
 func (failWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+// Dado do repositório nunca chega cru ao terminal: sem ANSI, sem quebra de linha forjada,
+// sem caractere de formato (bidi, largura zero).
+func TestCleanNeutralizesUntrustedText(t *testing.T) {
+	tests := []struct{ name, in, want string }{
+		{"texto normal intacto", "CLI de exemplo", "CLI de exemplo"},
+		{"ESC vira espaço (o resto é texto inofensivo)", "verde\x1b[32m", "verde [32m"},
+		{"OSC de título + BEL", "https://x.dev/\x1b]0;título\x07", "https://x.dev/ ]0;título "},
+		{"quebra de linha forjada", "linha 1\r\n  ✓ README existe 5/5", "linha 1    ✓ README existe 5/5"},
+		{"DEL e C1", "a\x7fb\u009bc", "a b c"},
+		{"bidi RLO some", "a\u202eb", "ab"},
+		{"largura zero some", "a\u200bb\u2060c", "abc"},
+		{"tab vira espaço", "a\tb", "a b"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := clean(tt.in); got != tt.want {
+				t.Errorf("clean = %q, queria %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestReportNeverEmitsControlRunes(t *testing.T) {
+	res := sampleResult()
+	res.Repo = "o/\x1b[2Jr"
+	res.Checks[0].Detail = "1 workflow: ci\x1b[2J.yml"
+	res.Warnings = []string{"README não lido\r\nlinha forjada"}
+	out := report(t, res, false)
+	if i := strings.IndexFunc(out, func(r rune) bool { return r < 0x20 && r != '\n' }); i >= 0 {
+		t.Errorf("runa de controle no relatório perto de %q", out[max(0, i-30):min(len(out), i+30)])
+	}
+	colored := report(t, res, true)
+	// Com cor, os únicos ESC são os do próprio relatório (sempre seguidos de '[' ou ']').
+	for _, part := range strings.Split(colored, "\x1b")[1:] {
+		if !strings.HasPrefix(part, "[") {
+			t.Errorf("ESC fora de uma sequência do relatório: %q", "\x1b"+part[:min(len(part), 10)])
+		}
+	}
+}
+
+func TestBarClampsScore(t *testing.T) {
+	tests := []struct{ score, filled int }{{-1, 0}, {0, 0}, {50, 10}, {100, 20}, {101, 20}, {150, 20}}
+	for _, tt := range tests {
+		got := bar(tt.score, 20)
+		if n := strings.Count(got, "█"); n != tt.filled || len([]rune(got)) != 22 {
+			t.Errorf("bar(%d) = %q, queria %d células cheias em 20", tt.score, got, tt.filled)
+		}
+	}
+}

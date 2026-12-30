@@ -104,6 +104,9 @@ func TestLinksIgnoresImagesAndPunctuation(t *testing.T) {
 		{"link markdown", "[demo](https://demo.vercel.app)", []string{"https://demo.vercel.app"}},
 		{"badge é imagem, só o link de fora conta", "[![Go](https://img.shields.io/badge/Go-1.23-00ADD8)](https://github.com/x/y)", []string{"https://github.com/x/y"}},
 		{"img html é ignorado", `<img src="https://x.com/a.png">`, nil},
+		{"img html em maiúsculas também", `<IMG SRC="https://x.com/a.png">`, nil},
+		{"alt com um nível de colchetes continua sendo imagem", `![um[alt]com colchetes](https://x.com/a.png)`, nil},
+		{"imagem com colchetes e link por fora", `[![x [y]](https://x.com/a.png)](https://x.dev)`, []string{"https://x.dev"}},
 		{"ponto final não faz parte", "Veja https://x.com/docs.", []string{"https://x.com/docs"}},
 		{"sem repetição", "https://a.com e de novo https://a.com", []string{"https://a.com"}},
 		{"entre parênteses", "(docs em https://a.com/x)", []string{"https://a.com/x"}},
@@ -130,6 +133,8 @@ func TestH2Count(t *testing.T) {
 		{"texto no meio ## A", 0},
 		{"", 0},
 		{"## A\r\n## B\r\n", 2},
+		{"   ## A\n ## B\n## C", 3},     // até 3 espaços de indentação é título
+		{"    ## A\n    ## B\n## C", 1}, // 4 espaços é bloco de código
 	}
 	for _, tt := range tests {
 		if got := len(h2Re.FindAllString(tt.in, -1)); got != tt.want {
@@ -517,9 +522,11 @@ func TestDeployChecks(t *testing.T) {
 // ---- avisos ----
 
 func TestWarnings(t *testing.T) {
-	// Um mesmo erro em vários recursos vira uma linha só, nomeando todos.
+	// Um mesmo erro em vários recursos vira uma linha só, nomeando todos — e a frase sobre
+	// critérios não auditados só aparece quando algum de fato ficou assim.
+	unaudited := []Check{{ID: "ci", Audited: false}, {ID: "readme", Audited: true}}
 	same := errors.New("rate limit")
-	got := warnings(Evidence{TreeErr: same, CommitsErr: same, Tree: &Tree{Truncated: true}})
+	got := warnings(Evidence{TreeErr: same, CommitsErr: same, Tree: &Tree{Truncated: true}}, unaudited)
 	if len(got) != 2 {
 		t.Fatalf("avisos = %d, queria 2 (erro agrupado + truncada): %q", len(got), got)
 	}
@@ -532,8 +539,14 @@ func TestWarnings(t *testing.T) {
 		t.Errorf("segundo aviso deveria ser o da árvore truncada: %q", got[1])
 	}
 
+	// Tudo auditado: o aviso existe (o recurso faltou) mas não afirma o que não é verdade.
+	got = warnings(Evidence{WorkflowErr: errors.New("teto de 5")}, []Check{{ID: "ci_tests", Audited: true}})
+	if len(got) != 1 || !strings.Contains(got[0], "teto de 5") || strings.Contains(got[0], "não foram auditados") {
+		t.Errorf("aviso sem critério não auditado deveria citar o motivo sem a frase final: %q", got)
+	}
+
 	// Erros diferentes continuam em linhas separadas; o mesmo erro se junta mesmo intercalado.
-	got = warnings(Evidence{TreeErr: errors.New("a"), ReadmeErr: errors.New("b"), CommitsErr: errors.New("a")})
+	got = warnings(Evidence{TreeErr: errors.New("a"), ReadmeErr: errors.New("b"), CommitsErr: errors.New("a")}, nil)
 	if len(got) != 2 {
 		t.Fatalf("avisos = %d, queria 2 (dois erros distintos): %q", len(got), got)
 	}
@@ -544,7 +557,13 @@ func TestWarnings(t *testing.T) {
 		t.Errorf("segundo aviso deveria ser o do README com o erro b: %q", got[1])
 	}
 
-	none := warnings(Evidence{})
+	// errors.Join separa com \n; o aviso é uma linha só.
+	joined := warnings(Evidence{WorkflowErr: errors.Join(errors.New("teto"), errors.New("wf-2: 500"))}, unaudited)
+	if len(joined) != 1 || strings.Contains(joined[0], "\n") || !strings.Contains(joined[0], "teto; wf-2: 500") {
+		t.Errorf("erros acumulados deveriam virar uma linha com '; ': %q", joined)
+	}
+
+	none := warnings(Evidence{}, nil)
 	if none == nil || len(none) != 0 {
 		t.Errorf("sem erros deveria devolver fatia vazia (não nil) para o JSON sair []: %#v", none)
 	}
