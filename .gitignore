@@ -1,0 +1,9 @@
+# binário compilado
+/repo-doctor
+/repo-doctor.exe
+
+# sistema / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
