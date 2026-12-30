@@ -191,8 +191,9 @@ func writeBadge(stdout, stderr io.Writer, res audit.Result, out string) int {
 		return 1
 	}
 	// Score com critério não auditado vem subestimado — o aviso vai no stderr, nunca no SVG.
+	// Também passa por Clean: o aviso embute caminhos que vêm da árvore do repositório.
 	for _, w := range res.Warnings {
-		fmt.Fprintf(stderr, "aviso: %s\n", w)
+		fmt.Fprintf(stderr, "aviso: %s\n", render.Clean(w))
 	}
 	if out == "" {
 		if _, err := fmt.Fprint(stdout, svg); err != nil {

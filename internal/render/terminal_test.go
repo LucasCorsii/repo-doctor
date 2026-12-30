@@ -139,6 +139,7 @@ func TestCleanNeutralizesUntrustedText(t *testing.T) {
 		{"ESC vira espaço (o resto é texto inofensivo)", "verde\x1b[32m", "verde [32m"},
 		{"OSC de título + BEL", "https://x.dev/\x1b]0;título\x07", "https://x.dev/ ]0;título "},
 		{"quebra de linha forjada", "linha 1\r\n  ✓ README existe 5/5", "linha 1    ✓ README existe 5/5"},
+		{"separador de linha Unicode (U+2028/U+2029)", "a\u2028b\u2029c", "a b c"},
 		{"DEL e C1", "a\x7fb\u009bc", "a b c"},
 		{"bidi RLO some", "a\u202eb", "ab"},
 		{"largura zero some", "a\u200bb\u2060c", "abc"},
@@ -146,8 +147,8 @@ func TestCleanNeutralizesUntrustedText(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := clean(tt.in); got != tt.want {
-				t.Errorf("clean = %q, queria %q", got, tt.want)
+			if got := Clean(tt.in); got != tt.want {
+				t.Errorf("Clean = %q, queria %q", got, tt.want)
 			}
 		})
 	}

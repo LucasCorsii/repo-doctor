@@ -323,6 +323,21 @@ func TestRunBadgeWarnsOnStderrWhenNotAudited(t *testing.T) {
 	}
 }
 
+// O aviso do badge embute caminhos vindos da árvore do repositório: também passa por Clean.
+func TestRunBadgeWarningsOnStderrAreCleaned(t *testing.T) {
+	poisoned := errors.New(".github/workflows/ci\x1b[2J.yml: falhou")
+	var out, errSB bytes.Buffer
+	opts := Options{Collector: stubCollector{ev: audit.Evidence{
+		Now: time.Now(), Repo: audit.Repo{FullName: "a/b"}, WorkflowErr: poisoned,
+	}}}
+	if code := run([]string{"badge", "a/b"}, &out, &errSB, opts); code != 0 {
+		t.Fatalf("exit %d: %s", code, errSB.String())
+	}
+	if strings.Contains(errSB.String(), "\x1b") || !strings.Contains(errSB.String(), "ci [2J.yml") {
+		t.Errorf("stderr do badge deveria ter o aviso sem ESC: %q", errSB.String())
+	}
+}
+
 // ---- injeção de Collector: main depende da interface, não da rede ----
 
 type stubCollector struct {

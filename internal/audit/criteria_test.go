@@ -107,6 +107,7 @@ func TestLinksIgnoresImagesAndPunctuation(t *testing.T) {
 		{"img html em maiúsculas também", `<IMG SRC="https://x.com/a.png">`, nil},
 		{"alt com um nível de colchetes continua sendo imagem", `![um[alt]com colchetes](https://x.com/a.png)`, nil},
 		{"imagem com colchetes e link por fora", `[![x [y]](https://x.com/a.png)](https://x.dev)`, []string{"https://x.dev"}},
+		{"imagem com parênteses na URL", `![x](https://a.com/f_(b).png)`, nil},
 		{"ponto final não faz parte", "Veja https://x.com/docs.", []string{"https://x.com/docs"}},
 		{"sem repetição", "https://a.com e de novo https://a.com", []string{"https://a.com"}},
 		{"entre parênteses", "(docs em https://a.com/x)", []string{"https://a.com/x"}},
@@ -557,10 +558,26 @@ func TestWarnings(t *testing.T) {
 		t.Errorf("segundo aviso deveria ser o do README com o erro b: %q", got[1])
 	}
 
-	// errors.Join separa com \n; o aviso é uma linha só.
+	// Erros acumulados (errors.Join) viram uma linha só com "; ".
 	joined := warnings(Evidence{WorkflowErr: errors.Join(errors.New("teto"), errors.New("wf-2: 500"))}, unaudited)
 	if len(joined) != 1 || strings.Contains(joined[0], "\n") || !strings.Contains(joined[0], "teto; wf-2: 500") {
 		t.Errorf("erros acumulados deveriam virar uma linha com '; ': %q", joined)
+	}
+
+	// Cenário misto: a frase sobre não auditados é por linha, não global — README em 500 derruba
+	// o critério do README, mas o teto de workflows não derruba ci_tests se um dos lidos menciona teste.
+	got = warnings(
+		Evidence{ReadmeErr: errors.New("500"), WorkflowErr: errors.New("teto")},
+		[]Check{{ID: "readme", Audited: false}, {ID: "ci_tests", Audited: true}},
+	)
+	if len(got) != 2 {
+		t.Fatalf("avisos = %d, queria 2: %q", len(got), got)
+	}
+	if !strings.Contains(got[0], "README") || !strings.Contains(got[0], "não foram auditados") {
+		t.Errorf("linha do README deveria levar a frase: %q", got[0])
+	}
+	if !strings.Contains(got[1], "workflows") || strings.Contains(got[1], "não foram auditados") {
+		t.Errorf("linha do teto não deveria afirmar não auditado: %q", got[1])
 	}
 
 	none := warnings(Evidence{}, nil)

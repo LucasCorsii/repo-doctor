@@ -51,7 +51,7 @@ var (
 	h2Re = regexp.MustCompile(`(?m)^ {0,3}##[ \t]+\S`)
 	// Imagens markdown e <img>: são badges/screenshots, não links de demo. O alt aceita um
 	// nível de colchetes (CommonMark permite aninhar); a tag HTML não diferencia maiúsculas.
-	imageRe = regexp.MustCompile(`!\[(?:[^\][]|\[[^\][]*\])*\]\([^)]*\)|(?i:<img\b[^>]*>)`)
+	imageRe = regexp.MustCompile(`!\[(?:[^\][]|\[[^\][]*\])*\]\((?:[^()\s]|\([^()\s]*\))*\)|(?i:<img\b[^>]*>)`)
 	// Links http(s) em qualquer posição (markdown, HTML ou texto puro).
 	linkRe = regexp.MustCompile("https?://[^\\s<>\"'`]+")
 	// "test"/"tests" como palavra (senão "latest" contaria) ou um runner conhecido.
@@ -504,12 +504,32 @@ func deployChecks(ev Evidence) []Check {
 
 // ---- avisos ----
 
+// dependents lista, por recurso, os critérios que só podem ser avaliados com ele em mãos.
+var dependents = map[string][]string{
+	"árvore de arquivos":   {"license_file", "ci", "test_files", "ci_tests"},
+	"README":               {"readme", "readme_link", "readme_sections", "deploy"},
+	"histórico de commits": {"commit_count", "commit_message"},
+	"workflows":            {"ci_tests"},
+}
+
+// dependsOnUnaudited diz se algum critério que depende desses recursos ficou não auditado.
+func dependsOnUnaudited(whats []string, unaudited map[string]bool) bool {
+	for _, what := range whats {
+		for _, id := range dependents[what] {
+			if unaudited[id] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // warnings descreve o que não pôde ser auditado — o relatório nunca inventa nota.
 // Um mesmo erro derruba vários recursos de uma vez (um rate limit, por exemplo),
 // então cada mensagem de erro distinta vira uma única linha, nomeando os recursos.
-// A frase sobre critérios não auditados só entra quando algum de fato ficou assim:
-// ler 5 workflows e todos rodarem teste não deixa nada de fora, e o aviso do teto
-// não pode afirmar o contrário.
+// A frase sobre critérios não auditados entra linha a linha, só quando um critério
+// dependente daquele recurso de fato ficou assim: ler 5 workflows e todos rodarem
+// teste não deixa nada de fora, e o aviso do teto não pode afirmar o contrário.
 func warnings(ev Evidence, checks []Check) []string {
 	all := []struct {
 		what string
@@ -520,9 +540,15 @@ func warnings(ev Evidence, checks []Check) []string {
 		{"histórico de commits", ev.CommitsErr},
 		{"workflows", ev.WorkflowErr},
 	}
+	unaudited := map[string]bool{}
+	for _, c := range checks {
+		if !c.Audited {
+			unaudited[c.ID] = true
+		}
+	}
 	type group struct {
-		what []string
-		msg  string
+		whats []string
+		msg   string
 	}
 	var groups []*group
 	byMsg := map[string]*group{}
@@ -538,19 +564,16 @@ func warnings(ev Evidence, checks []Check) []string {
 			byMsg[msg] = g
 			groups = append(groups, g)
 		}
-		g.what = append(g.what, it.what)
+		g.whats = append(g.whats, it.what)
 	}
 
-	suffix := ""
-	for _, c := range checks {
-		if !c.Audited {
-			suffix = " — os critérios dependentes não foram auditados e pontuam 0"
-			break
-		}
-	}
 	w := []string{}
 	for _, g := range groups {
-		w = append(w, "não foi possível obter "+strings.Join(g.what, ", ")+" ("+g.msg+")"+suffix)
+		line := "não foi possível obter " + strings.Join(g.whats, ", ") + " (" + g.msg + ")"
+		if dependsOnUnaudited(g.whats, unaudited) {
+			line += " — os critérios dependentes não foram auditados e pontuam 0"
+		}
+		w = append(w, line)
 	}
 	if ev.Tree != nil && ev.Tree.Truncated {
 		w = append(w, "árvore de arquivos truncada (repositório muito grande): a busca por arquivos pode estar incompleta")

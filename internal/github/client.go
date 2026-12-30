@@ -154,7 +154,7 @@ func (c *Client) Collect(ctx context.Context, owner, repo string) (audit.Evidenc
 
 	paths := audit.WorkflowPaths(ev.Tree)
 	if len(paths) > MaxWorkflows {
-		ev.WorkflowErr = fmt.Errorf("%d workflow(s) não foram lidos (teto de %d por execução)", len(paths)-MaxWorkflows, MaxWorkflows)
+		ev.WorkflowErr = fmt.Errorf("%d workflow(s) além do teto de %d por execução não foram lidos", len(paths)-MaxWorkflows, MaxWorkflows)
 		paths = paths[:MaxWorkflows]
 	}
 	for _, p := range paths {
