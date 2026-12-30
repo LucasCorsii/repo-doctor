@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: gofmt, vet, testes e build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Formatação (gofmt)
+        run: |
+          out="$(gofmt -l .)"
+          test -z "$out" || { echo "Arquivos fora do gofmt:"; echo "$out"; exit 1; }
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Testes
+        run: go test -count=1 ./...
+
+      - name: Build
+        run: go build ./...
