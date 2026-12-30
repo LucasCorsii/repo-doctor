@@ -6,9 +6,13 @@
 
 [![Go](https://img.shields.io/badge/Go-1.23%2B-00ADD8?logo=go&logoColor=white)](https://go.dev/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-![repo-doctor: 80/100](badge-exemplo.svg)
+[![repo-doctor: 80/100](badge-exemplo.svg)](#exemplo-real)
 
-**Demo:** _a publicar — GIF de `repo-doctor check` num repositório do portfólio. O badge acima é uma foto real de [`LucasCorsii/prpulse`](https://github.com/LucasCorsii/prpulse), gerada em 30/12/2026 (veja [Exemplo real](#exemplo-real))._
+**Demo:** o badge acima é saída real da ferramenta aplicada a [`LucasCorsii/prpulse`](https://github.com/LucasCorsii/prpulse) — score medido em 30/12/2026, detalhes em [Exemplo real](#exemplo-real).
+
+<!-- 📸 TODO: rode `repo-doctor check LucasCorsii/prpulse` no terminal, grave um GIF de 10–15 s do relatório colorido e descomente abaixo.
+![repo-doctor check rodando no terminal](docs/assets/check.gif)
+-->
 
 </div>
 
