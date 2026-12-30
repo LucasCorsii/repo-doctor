@@ -137,7 +137,7 @@ func TestParseRef(t *testing.T) {
 func TestParseRefRejects(t *testing.T) {
 	for _, in := range []string{
 		"", "lucas", "lucas/proj/extra", "/proj", "lucas/", "lucas//", "lucas/..", "lucas/.",
-		"https://gitlab.com/lucas/proj", "lucas/pro j", "lucas/../proj",
+		"https://gitlab.com/lucas/proj", "lucas/pro j", "lucas/../proj", "./proj", "../proj",
 	} {
 		if got, err := parseRef(in); err == nil {
 			t.Errorf("parseRef(%q) deveria falhar, devolveu %+v", in, got)
@@ -239,6 +239,9 @@ func TestRunCheckJSONFlagAfterPositional(t *testing.T) {
 		}
 		if res.CheckedAt.IsZero() {
 			t.Error("checked_at deveria estar preenchido")
+		}
+		if !strings.Contains(h.out.String(), `"warnings": []`) {
+			t.Errorf("%v: warnings vazio deveria sair como [] (não null): %s", args, h.out.String())
 		}
 	}
 }

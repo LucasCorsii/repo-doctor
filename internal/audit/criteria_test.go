@@ -260,11 +260,10 @@ func TestCountTestFiles(t *testing.T) {
 		want  int
 	}{
 		{"Go: *_test.go", "Go", []string{"a_test.go", "b.go", "pkg/c_test.go", "a_test.go.bak"}, 2},
-		// O padrão *.test.* também pega o source map — é heurística, declarada no README.
-		{"JS/TS: *.test.* e *.spec.*", "TypeScript", []string{"a.test.ts", "b.spec.tsx", "c.ts", "a.test.ts.map"}, 3},
+		{"JS/TS: *.test.* e *.spec.* (source map e .d.ts não contam)", "TypeScript", []string{"a.test.ts", "b.spec.tsx", "c.ts", "a.test.ts.map", "a.test.d.ts"}, 2},
 		{"JS/TS: pasta test(s)/", "JavaScript", []string{"src/tests/a.js", "test/b.js", "src/a.js"}, 2},
 		{"Python: test_*.py", "Python", []string{"tests/test_a.py", "tests/test_b.py", "tests/helper.py", "test_c.py"}, 3},
-		{"node_modules e vendor são de terceiros", "TypeScript", []string{"node_modules/x/a.test.js", "vendor/y_test.go", "src/a.test.ts"}, 1},
+		{"node_modules, vendor e testdata são ignorados", "Go", []string{"node_modules/x/x_test.go", "vendor/y_test.go", "testdata/fixtures/a_test.go", "pkg/a_test.go"}, 1},
 		{"linguagem fora do MVP: heurística genérica", "Rust", []string{"src/lib.rs", "tests/integration.rs", "src/specs/a_spec.rs"}, 2},
 		{"sem linguagem", "", []string{"README.md"}, 0},
 		{"árvore nil", "Go", nil, 0},
@@ -518,21 +517,35 @@ func TestDeployChecks(t *testing.T) {
 // ---- avisos ----
 
 func TestWarnings(t *testing.T) {
-	ev := Evidence{
-		TreeErr:    errors.New("rate limit"),
-		CommitsErr: errors.New("rate limit"),
-		Tree:       &Tree{Truncated: true},
+	// Um mesmo erro em vários recursos vira uma linha só, nomeando todos.
+	same := errors.New("rate limit")
+	got := warnings(Evidence{TreeErr: same, CommitsErr: same, Tree: &Tree{Truncated: true}})
+	if len(got) != 2 {
+		t.Fatalf("avisos = %d, queria 2 (erro agrupado + truncada): %q", len(got), got)
 	}
-	got := warnings(ev)
-	if len(got) != 3 {
-		t.Fatalf("avisos = %d, queria 3: %q", len(got), got)
-	}
-	for _, w := range got {
-		if !strings.Contains(w, "não foram auditados") && !strings.Contains(w, "truncada") {
-			t.Errorf("aviso sem dizer o que aconteceu: %q", w)
+	for _, want := range []string{"árvore de arquivos", "histórico de commits", "rate limit", "não foram auditados e pontuam 0"} {
+		if !strings.Contains(got[0], want) {
+			t.Errorf("aviso agrupado deveria conter %q: %q", want, got[0])
 		}
 	}
-	if w := warnings(Evidence{}); w != nil {
-		t.Errorf("evidência sem erros não deveria ter avisos, veio %q", w)
+	if !strings.Contains(got[1], "truncada") {
+		t.Errorf("segundo aviso deveria ser o da árvore truncada: %q", got[1])
+	}
+
+	// Erros diferentes continuam em linhas separadas; o mesmo erro se junta mesmo intercalado.
+	got = warnings(Evidence{TreeErr: errors.New("a"), ReadmeErr: errors.New("b"), CommitsErr: errors.New("a")})
+	if len(got) != 2 {
+		t.Fatalf("avisos = %d, queria 2 (dois erros distintos): %q", len(got), got)
+	}
+	if !strings.Contains(got[0], "árvore de arquivos") || !strings.Contains(got[0], "histórico de commits") || !strings.Contains(got[0], "(a)") {
+		t.Errorf("primeiro aviso deveria agrupar árvore e commits com o erro a: %q", got[0])
+	}
+	if !strings.Contains(got[1], "README") || !strings.Contains(got[1], "(b)") {
+		t.Errorf("segundo aviso deveria ser o do README com o erro b: %q", got[1])
+	}
+
+	none := warnings(Evidence{})
+	if none == nil || len(none) != 0 {
+		t.Errorf("sem erros deveria devolver fatia vazia (não nil) para o JSON sair []: %#v", none)
 	}
 }

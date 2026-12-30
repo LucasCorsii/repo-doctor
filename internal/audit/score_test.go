@@ -1,6 +1,7 @@
 package audit
 
 import (
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -76,6 +77,19 @@ func TestRunPerfectScores100(t *testing.T) {
 	}
 	if res.Repo != "lucas/proj" || !res.CheckedAt.Equal(now) {
 		t.Errorf("repo/checkedAt = %q/%v", res.Repo, res.CheckedAt)
+	}
+}
+
+// O README promete `[]` (não `null`) para listas vazias no JSON de CI.
+func TestRunJSONEmptyListsAreArrays(t *testing.T) {
+	data, err := json.Marshal(Run(perfectEvidence()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"gains":[]`, `"warnings":[]`} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("JSON sem %s: %s", want, data)
+		}
 	}
 }
 

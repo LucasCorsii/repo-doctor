@@ -66,8 +66,8 @@ var licenseFiles = map[string]bool{
 // deployDomains são os domínios de deploy procurados no README (inclusive subdomínios).
 var deployDomains = []string{"vercel.app", "netlify.app", "railway.app", "onrender.com", "github.io"}
 
-// vendoredDirs são pastas de código de terceiros, ignoradas na busca por testes.
-var vendoredDirs = []string{"node_modules", "vendor"}
+// ignoredDirs são pastas ignoradas na busca por testes: código de terceiros e fixtures.
+var ignoredDirs = []string{"node_modules", "vendor", "testdata"}
 
 // vagueCommits são mensagens que, sozinhas, não descrevem nada.
 var vagueCommits = map[string]bool{"update": true, "fix": true, "wip": true}
@@ -86,7 +86,7 @@ func Run(ev Evidence) Result {
 		Checks:    checks,
 		Gains:     Gains(checks),
 		Warnings:  warnings(ev),
-		CheckedAt: ev.Now,
+		CheckedAt: ev.Now.Truncate(time.Second), // sem nanossegundos: checked_at fica legível e estável no JSON
 	}
 }
 
@@ -269,7 +269,7 @@ func CountTestFiles(lang string, t *Tree) int {
 	}
 	n := 0
 	for _, e := range t.Entries {
-		if e.Type == "blob" && !isVendored(e.Path) && isTestFile(lang, e.Path) {
+		if e.Type == "blob" && !isIgnored(e.Path) && isTestFile(lang, e.Path) {
 			n++
 		}
 	}
@@ -278,6 +278,10 @@ func CountTestFiles(lang string, t *Tree) int {
 
 func isTestFile(lang, path string) bool {
 	base := baseName(path)
+	// Artefatos gerados que casam o padrão sem ser teste: source map (*.test.js.map) e .d.ts.
+	if strings.HasSuffix(base, ".map") || strings.HasSuffix(base, ".d.ts") {
+		return false
+	}
 	switch lang {
 	case "Go":
 		return strings.HasSuffix(path, "_test.go")
@@ -302,9 +306,9 @@ func inTestDir(path string) bool {
 		slices.Contains(strings.Split(path[:i], "/"), "tests")
 }
 
-func isVendored(path string) bool {
+func isIgnored(path string) bool {
 	return slices.ContainsFunc(strings.Split(path, "/"), func(s string) bool {
-		return slices.Contains(vendoredDirs, s)
+		return slices.Contains(ignoredDirs, s)
 	})
 }
 
@@ -499,22 +503,42 @@ func deployChecks(ev Evidence) []Check {
 // ---- avisos ----
 
 // warnings descreve o que não pôde ser auditado — o relatório nunca inventa nota.
+// Um mesmo erro derruba vários recursos de uma vez (um rate limit, por exemplo),
+// então cada mensagem de erro distinta vira uma única linha, nomeando os recursos.
 func warnings(ev Evidence) []string {
-	var w []string
-	add := func(what string, err error) {
-		w = append(w, fmt.Sprintf("%s (%v) — os critérios dependentes não foram auditados e pontuam 0", what, err))
+	all := []struct {
+		what string
+		err  error
+	}{
+		{"árvore de arquivos", ev.TreeErr},
+		{"README", ev.ReadmeErr},
+		{"histórico de commits", ev.CommitsErr},
+		{"workflows", ev.WorkflowErr},
 	}
-	if ev.TreeErr != nil {
-		add("árvore de arquivos não obtida", ev.TreeErr)
+	type group struct {
+		what []string
+		msg  string
 	}
-	if ev.ReadmeErr != nil {
-		add("README não lido", ev.ReadmeErr)
+	var groups []*group
+	byMsg := map[string]*group{}
+	for _, it := range all {
+		if it.err == nil {
+			continue
+		}
+		msg := it.err.Error()
+		g, ok := byMsg[msg]
+		if !ok {
+			g = &group{msg: msg}
+			byMsg[msg] = g
+			groups = append(groups, g)
+		}
+		g.what = append(g.what, it.what)
 	}
-	if ev.CommitsErr != nil {
-		add("histórico de commits não obtido", ev.CommitsErr)
-	}
-	if ev.WorkflowErr != nil {
-		add("workflow não lido", ev.WorkflowErr)
+
+	w := []string{}
+	for _, g := range groups {
+		w = append(w, fmt.Sprintf("não foi possível obter %s (%s) — os critérios dependentes não foram auditados e pontuam 0",
+			strings.Join(g.what, ", "), g.msg))
 	}
 	if ev.Tree != nil && ev.Tree.Truncated {
 		w = append(w, "árvore de arquivos truncada (repositório muito grande): a busca por arquivos pode estar incompleta")

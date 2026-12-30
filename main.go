@@ -162,7 +162,8 @@ func parseRef(s string) (ref, error) {
 		return ref{}, errInvalidRef
 	}
 	owner, name := parts[0], strings.TrimSuffix(parts[1], ".git")
-	if !nameRe.MatchString(owner) || !nameRe.MatchString(name) || name == "." || name == ".." {
+	if !nameRe.MatchString(owner) || !nameRe.MatchString(name) ||
+		owner == "." || owner == ".." || name == "." || name == ".." {
 		return ref{}, errInvalidRef
 	}
 	return ref{Owner: owner, Name: name}, nil
