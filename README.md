@@ -90,7 +90,7 @@ Peso fixo, soma 100 — um teste falha se alguém mexer num peso. A coluna *Heur
 
 Faixas: **≥80** verde, **50–79** amarelo, **<50** vermelho.
 
-Detalhes que a tabela esconde: imagens de markdown (`![...](...)`) e `<img>` não contam como link de demo — mas um badge que envolve um link (`[![alt](img)](url)`) mantém o `url`, então um README só de badges ligados ainda pontua (é heurística, e o exemplo real abaixo mostra isso); "menciona teste" casa `test` como palavra — senão `setup-go@latest` daria falso positivo; `node_modules/`, `vendor/` e `testdata/` são ignorados na busca por testes, e source maps (`.map`) e `.d.ts` não contam; subpastas de `.github/workflows/` não são workflow (o GitHub não as executa); só os 5 primeiros workflows são lidos (um request cada), com aviso quando o teto é atingido.
+Detalhes que a tabela esconde: imagens de markdown (`![...](...)`, com alt de até um nível de colchetes) e `<img>` em qualquer caixa não contam como link de demo — mas um badge que envolve um link (`[![alt](img)](url)`) mantém o `url`, então um README só de badges ligados ainda pontua (é heurística, e o exemplo real abaixo mostra isso); títulos `##` aceitam até 3 espaços de indentação (CommonMark) — 4 ou mais é bloco de código; "menciona teste" casa `test` como palavra — senão `setup-go@latest` daria falso positivo; `node_modules/`, `vendor/` e `testdata/` são ignorados na busca por testes, e source maps (`.map`) e `.d.ts` não contam; subpastas de `.github/workflows/` não são workflow (o GitHub não as executa); só os 5 primeiros workflows são lidos (um request cada), com aviso quando o teto é atingido; arquivo acima de 1 MB vem sem conteúdo da API e é tratado como **não lido** (critério não auditado), nunca como vazio.
 
 ## Exemplo real
 
@@ -150,7 +150,9 @@ Com `--json`, o mesmo resultado em formato estável para CI:
 
 **Funções puras + table-driven tests.** `internal/audit` não faz I/O: cada critério é uma função de `Evidence → []Check`, e `Run` concatena. Isso permite testar cada heurística com dados sintéticos em tabelas (positivo, negativo, borda), com `time.Time` injetado — as fronteiras de 30/90/365 dias são testadas no nanossegundo. A borda de rede é um pacote só (`internal/github`), exercitado com `httptest` servindo JSON sintético: o `check` roda de ponta a ponta sem rede.
 
-**Token opcional com degradação honesta.** Sem token funciona, com token vai mais longe. O que não pode acontecer é inventar nota: um recurso ilegível vira `*Err` na `Evidence`, o critério dependente nasce `audited: false` e a razão vai para `warnings`. E um erro que certamente se repete (rate limit, token recusado, rede caída) interrompe as buscas seguintes em vez de gastar mais uma dezena de segundos repetindo a mesma falha.
+**Token opcional com degradação honesta.** Sem token funciona, com token vai mais longe. O que não pode acontecer é inventar nota: um recurso ilegível vira `*Err` na `Evidence`, o critério dependente nasce `audited: false` e a razão vai para `warnings`. E um erro que certamente se repete (rate limit, token recusado, rede caída) interrompe as buscas seguintes em vez de gastar mais uma dezena de segundos repetindo a mesma falha. A regra vale para os casos que a API cria de verdade: um `200` sem `full_name` é erro fatal (não há repositório lido), e `encoding: "none"` (arquivo acima de 1 MB) é "não lido", não "arquivo vazio". E o aviso só diz "os critérios dependentes não foram auditados" quando algum de fato ficou assim.
+
+**O relatório sanitiza tudo que vem do repositório.** Descrição, homepage, nome de workflow, link do README e mensagem de commit são dados de terceiros. Sem cor, o terminal não pode receber ANSI de jeito nenhum — e um repositório malicioso não pode limpar a tela, mudar o título da janela nem forjar uma linha do diagnóstico com uma quebra de linha na descrição. `render` troca runas de controle por espaço e remove caracteres de formato (bidi, largura zero) antes de imprimir; o JSON preserva o dado, escapado pelo `encoding/json`, para quem quiser analisar.
 
 **Poucos requests por execução.** Uma auditoria = 1 (repo) + 1 (árvore recursiva) + 1 (README) + 1 (commits, `per_page=10` porque só decidimos "≥10") + N workflows (≤5). A API de contents devolve o conteúdo em base64 **com quebras de linha** a cada 60 colunas — o decoder padrão rejeita, então o cliente limpa antes de decodificar.
 
@@ -170,6 +172,8 @@ Com `--json`, o mesmo resultado em formato estável para CI:
 - **Badge é uma foto.** O SVG é estático: reflete o score do momento em que foi gerado e precisa ser regenerado para atualizar.
 - **Só a linguagem principal decide a heurística de testes.** Um monorepo Go + TS é avaliado pela linguagem com mais bytes no branch padrão.
 - **Merge commits contam como mensagem descritiva.** "Merge pull request #12 de x/y" passa no critério de ≥15 caracteres.
+- **"Initial commit" perde 5 pontos.** Tem 14 caracteres e a regra da spec é ≥15 — é o commit mais comum de um repositório novo. O comportamento atual está fixado por teste; mudar é decisão de spec.
+- **Alt de imagem com mais de um nível de colchetes** (`![a [b [c]]](url)`) pode contar como link: a regex aceita um nível, não colchetes balanceados em profundidade arbitrária.
 - **Repositórios gigantes vêm truncados da API.** A árvore recursiva corta em 100 mil entradas / 7 MB; o relatório avisa, mas a busca por testes pode ficar incompleta.
 - **Só os 5 primeiros workflows são lidos.** Um `test` no sexto workflow não é visto (com aviso).
 - **Não há `--fix`** com sugestões acionáveis — os "maiores ganhos" são texto, não patches.
@@ -190,17 +194,19 @@ Com `--json`, o mesmo resultado em formato estável para CI:
 go build ./...      # compila
 go vet ./...        # análise estática
 gofmt -l .          # tem que imprimir nada
-go test ./...       # unitários por critério + integração com httptest, sem rede
+go test ./...       # unitários por critério + integração com httptest + suíte adversarial, sem rede
 ```
 
-Os quatro comandos rodam no CI em todo push e PR (`.github/workflows/ci.yml`).
+Os quatro comandos rodam no CI em todo push e PR, com `go test -race` (`.github/workflows/ci.yml`). O detector de corrida exige cgo/gcc, que o runner Linux tem e esta máquina Windows não tem — por isso a suíte de concorrência só é verificada de verdade no CI.
 
 ```text
 main.go                 parsing de args (flag depois do posicional) + despacho; Collector é a interface injetável
 internal/audit/         lógica pura: types.go (Evidence/Check/Result), criteria.go (um critério por função), score.go (soma, cor, ganhos)
 internal/github/        client.go — a única rede do projeto; erros classificados (404, 401, rate limit, rede)
-internal/render/        terminal.go (relatório ANSI, NO_COLOR/TTY), badge.go (SVG via text/template)
+internal/render/        terminal.go (relatório ANSI sanitizado, NO_COLOR/TTY), badge.go (SVG via text/template)
 internal/config/        env.go (GITHUB_TOKEN e NO_COLOR)
+tests/qa/               suíte QA adversarial, caixa-preta (só API exportada): coerência do score em 81 estados,
+                        injeção de terminal, redirect com token, escaping de caminho, limites
 ```
 
 ## Licença
