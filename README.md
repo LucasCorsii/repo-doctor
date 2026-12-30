@@ -52,6 +52,8 @@ repo-doctor badge LucasCorsii/prpulse --out badge.svg
 
 `<owner/repo>` também aceita a URL do GitHub (`https://github.com/owner/repo`, com ou sem `.git`). As flags podem vir antes ou depois do argumento. Erro de uso (comando desconhecido, ref inválida, flag inexistente) mostra a mensagem, aponta para `--help` e sai com código 1.
 
+Códigos de saída: **`0`** quando a auditoria rodou — *inclusive se ficou parcial* (critério não auditado por rate limit: confira `warnings` no JSON ou a seção *Avisos* no texto, porque o score vem subestimado); **`1`** para erro de uso, repositório não encontrado, token recusado, limite estourado antes de ler o repositório ou falha de rede.
+
 ### `GITHUB_TOKEN` (opcional)
 
 | | Sem token | Com `GITHUB_TOKEN` |
@@ -79,7 +81,7 @@ Peso fixo, soma 100 — um teste falha se alguém mexer num peso. A coluna *Heur
 |---|---|---|
 | README | 15 | arquivo existe (5); contém link `http(s)` que não seja imagem/badge (5); ≥3 seções `##` (5) |
 | Licença | 10 | `LICENSE`/`LICENCE` na raiz, com ou sem `.md`/`.txt` (5); tipo reconhecido pela API — `spdx_id` ≠ `NOASSERTION` (5) |
-| CI | 10 | ≥1 workflow `.yml`/`.yaml` não vazio em `.github/workflows/` |
+| CI | 10 | ≥1 workflow `.yml`/`.yaml` não vazio direto em `.github/workflows/` |
 | Testes | 15 | arquivos de teste conforme a linguagem principal — Go `*_test.go`; JS/TS `*.test.*` / `*.spec.*` ou pasta `test(s)/`; Python `test_*.py`; outras linguagens: heurística genérica (10); algum workflow menciona `test`/`tests` ou um runner conhecido — `pytest`, `jest`, `vitest`… (5) |
 | Descrição + topics | 10 | descrição não vazia (5); ≥3 topics (5) |
 | Commits | 10 | ≥10 commits (5); última mensagem com ≥15 caracteres e que não seja "update"/"fix" isolado (5) |
@@ -88,7 +90,7 @@ Peso fixo, soma 100 — um teste falha se alguém mexer num peso. A coluna *Heur
 
 Faixas: **≥80** verde, **50–79** amarelo, **<50** vermelho.
 
-Detalhes que a tabela esconde: imagens de markdown (`![...](...)`) e `<img>` não contam como link de demo (um README só com badges não ganha ponto); "menciona teste" casa `test` como palavra — senão `setup-go@latest` daria falso positivo; `node_modules/` e `vendor/` são ignorados na busca por testes; só os 5 primeiros workflows são lidos (um request cada), com aviso quando o teto é atingido.
+Detalhes que a tabela esconde: imagens de markdown (`![...](...)`) e `<img>` não contam como link de demo — mas um badge que envolve um link (`[![alt](img)](url)`) mantém o `url`, então um README só de badges ligados ainda pontua (é heurística, e o exemplo real abaixo mostra isso); "menciona teste" casa `test` como palavra — senão `setup-go@latest` daria falso positivo; `node_modules/`, `vendor/` e `testdata/` são ignorados na busca por testes, e source maps (`.map`) e `.d.ts` não contam; subpastas de `.github/workflows/` não são workflow (o GitHub não as executa); só os 5 primeiros workflows são lidos (um request cada), com aviso quando o teto é atingido.
 
 ## Exemplo real
 
@@ -140,7 +142,7 @@ Com `--json`, o mesmo resultado em formato estável para CI:
 
 ## Decisões técnicas
 
-**Só stdlib, zero dependências.** O binário é um arquivo só, portable, instalável com `go install` de qualquer lugar — sem `go.sum`, sem cadeia de dependências para auditar, sem superfície de supply chain. Sem cobra, `flag` resolve o parsing; sem lipgloss, ANSI são cinco códigos escritos à mão; sem cliente de API, `net/http` + `encoding/json` com sete chamadas. O custo é não ter autocompletion nem tema — para uma CLI de dois comandos, isso é troca boa.
+**Só stdlib, zero dependências.** Por três motivos. **Portabilidade do binário:** é um arquivo só, instalável com `go install` de qualquer lugar — sem `go.sum`, sem cadeia de dependências para auditar, sem superfície de supply chain. **Aprendizado dos idiomas da linguagem:** sem cobra, o `flag` resolve o parsing (inclusive flag depois do argumento); sem lipgloss, ANSI são cinco códigos escritos à mão; sem cliente de API, `net/http` + `encoding/json` em cinco endpoints; sem framework de teste, `httptest` e tabelas. É o jeito Go de fazer, praticado até o fim. **Custo zero de manutenção de dependências:** nada para atualizar, nada que quebre por baixo dos pés. O preço é não ter autocompletion nem tema — para uma CLI de dois comandos, troca boa.
 
 **Heurística declarada: nota alta ≠ projeto bom.** Os critérios olham artefatos (arquivos existem, mensagens têm tamanho, datas são recentes), não lógica. Um README enxuto e um projeto excelente podem ter nota baixa; um repositório vazio com bom marketing pode ter nota alta. O score mede *apresentação de profissionalismo*, e é assim que ele tem que ser lido. Tudo que o código olha está na tabela acima — nada escondido.
 
@@ -173,6 +175,8 @@ Com `--json`, o mesmo resultado em formato estável para CI:
 - **Não há `--fix`** com sugestões acionáveis — os "maiores ganhos" são texto, não patches.
 - **Não há saída SARIF/Check Run** para bloquear PR automaticamente.
 - **Só `github.com`** (sem GitHub Enterprise Server).
+- **Badge não marca auditoria parcial.** Se algum critério ficou não auditado, o score do SVG vem subestimado e o desenho fica idêntico ao de uma auditoria completa — o aviso vai só no stderr. Confira os avisos antes de commitar o badge.
+- **Console legado do Windows.** A cor depende de o terminal interpretar ANSI: Windows Terminal interpreta; `cmd.exe` ou PowerShell 5.1 no console antigo podem mostrar os códigos como texto. `NO_COLOR=1` desliga a cor.
 
 ## Roadmap
 
@@ -186,7 +190,7 @@ Com `--json`, o mesmo resultado em formato estável para CI:
 go build ./...      # compila
 go vet ./...        # análise estática
 gofmt -l .          # tem que imprimir nada
-go test ./...       # 65 testes + 88 subtestes, sem rede
+go test ./...       # unitários por critério + integração com httptest, sem rede
 ```
 
 Os quatro comandos rodam no CI em todo push e PR (`.github/workflows/ci.yml`).
